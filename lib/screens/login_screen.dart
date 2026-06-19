@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../theme.dart';
 import 'splash_screen.dart'; // To reuse HangerPainter
 
@@ -14,6 +15,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
+  bool _isLoading = false;
+  String? _errorMessage;
 
   @override
   void dispose() {
@@ -22,11 +25,70 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _handleLogin() {
+  void _handleLogin() async {
+    if (_isLoading) return;
     if (_formKey.currentState!.validate()) {
-      // Navigate to Home screen
-      Navigator.of(context).pushReplacementNamed('/home');
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+      try {
+        await FirebaseAuth.instance.signInWithEmailAndPassword(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+        );
+        if (mounted) {
+          Navigator.of(context).pushReplacementNamed('/home');
+        }
+      } on FirebaseAuthException catch (e) {
+        setState(() {
+          _errorMessage = e.message ?? 'An error occurred during sign in.';
+        });
+      } catch (e) {
+        setState(() {
+          _errorMessage = 'An unexpected error occurred. Please try again.';
+        });
+      } finally {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+          });
+        }
+      }
     }
+  }
+
+  Widget _buildErrorBanner() {
+    if (_errorMessage == null) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: MyStyleTheme.spacingUnit * 2),
+      padding: const EdgeInsets.symmetric(
+        horizontal: MyStyleTheme.spacingUnit * 2,
+        vertical: MyStyleTheme.spacingUnit * 1.5,
+      ),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFDE8E8), // soft light red
+        borderRadius: BorderRadius.circular(MyStyleTheme.buttonRadius),
+        border: Border.all(color: const Color(0xFFF8B4B4), width: 1),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, color: Color(0xFFC81E1E), size: 20),
+          const SizedBox(width: MyStyleTheme.spacingUnit * 1.5),
+          Expanded(
+            child: Text(
+              _errorMessage!,
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFF9B1C1C),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -87,8 +149,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
                 
-                const SizedBox(height: MyStyleTheme.spacingUnit * 5),
+                const SizedBox(height: MyStyleTheme.spacingUnit * 4),
 
+                // Error Banner
+                _buildErrorBanner(),
+                
                 // Email Field
                 Align(
                   alignment: Alignment.centerLeft,
@@ -191,8 +256,17 @@ class _LoginScreenState extends State<LoginScreen> {
 
                 // Primary Plum login button
                 ElevatedButton(
-                  onPressed: _handleLogin,
-                  child: const Text('Sign In'),
+                  onPressed: _isLoading ? null : _handleLogin,
+                  child: _isLoading
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: MyStyleTheme.white,
+                          ),
+                        )
+                      : const Text('Sign In'),
                 ),
                 
                 const SizedBox(height: MyStyleTheme.spacingUnit * 3),
@@ -210,7 +284,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     GestureDetector(
                       onTap: () {
-                        Navigator.of(context).pushNamed('/signup');
+                        if (!_isLoading) {
+                          Navigator.of(context).pushNamed('/signup');
+                        }
                       },
                       child: Text(
                         'Create account',

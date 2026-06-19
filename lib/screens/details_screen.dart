@@ -219,7 +219,7 @@ class DetailsScreen extends StatelessWidget {
   void _confirmDelete(BuildContext context, WardrobeState state, ClothingItem item) {
     showDialog(
       context: context,
-      builder: (BuildContext context) {
+      builder: (BuildContext dialogContext) {
         return AlertDialog(
           backgroundColor: MyStyleTheme.white,
           shape: RoundedRectangleBorder(
@@ -243,7 +243,7 @@ class DetailsScreen extends StatelessWidget {
                 style: GoogleFonts.inter(color: MyStyleTheme.mutedSlate),
               ),
               onPressed: () {
-                Navigator.of(context).pop();
+                Navigator.of(dialogContext).pop();
               },
             ),
             TextButton(
@@ -254,18 +254,43 @@ class DetailsScreen extends StatelessWidget {
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              onPressed: () {
-                state.removeItem(item.id);
-                // Pop the dialog
-                Navigator.of(context).pop();
-                // Pop the details screen back to main list
-                Navigator.of(context).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Item deleted successfully.'),
-                    backgroundColor: MyStyleTheme.primaryPlum,
+              onPressed: () async {
+                Navigator.of(dialogContext).pop(); // pop dialog
+                
+                // Show loading spinner
+                showDialog(
+                  context: context,
+                  barrierDismissible: false,
+                  builder: (context) => const Center(
+                    child: CircularProgressIndicator(
+                      color: MyStyleTheme.primaryPlum,
+                    ),
                   ),
                 );
+
+                try {
+                  await state.removeItem(item.id);
+                  if (context.mounted) {
+                    Navigator.of(context).pop(); // pop loading spinner
+                    Navigator.of(context).pop(); // pop details screen
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Item deleted successfully.'),
+                        backgroundColor: MyStyleTheme.primaryPlum,
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    Navigator.of(context).pop(); // pop loading spinner
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Failed to delete item: $e'),
+                        backgroundColor: const Color(0xFFC81E1E),
+                      ),
+                    );
+                  }
+                }
               },
             ),
           ],

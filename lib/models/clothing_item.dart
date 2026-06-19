@@ -1,4 +1,10 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:provider/provider.dart';
 
 class ClothingItem {
   final String id;
@@ -42,104 +48,152 @@ class ClothingItem {
       imageUrl: imageUrl ?? this.imageUrl,
     );
   }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'name': name,
+      'category': category,
+      'color': color,
+      'season': season,
+      'brand': brand,
+      'fabric': fabric,
+      'imageUrl': imageUrl,
+    };
+  }
+
+  factory ClothingItem.fromMap(String id, Map<String, dynamic> map) {
+    return ClothingItem(
+      id: id,
+      name: map['name'] ?? '',
+      category: map['category'] ?? '',
+      color: map['color'] ?? '',
+      season: map['season'] ?? '',
+      brand: map['brand'] ?? '',
+      fabric: map['fabric'] ?? '',
+      imageUrl: map['imageUrl'] ?? '',
+    );
+  }
 }
 
 class WardrobeState extends ChangeNotifier {
-  final List<ClothingItem> _items = [
-    ClothingItem(
-      id: '1',
-      name: 'Classic Linen Shirt',
-      category: 'Tops',
-      color: 'Off-White',
-      season: 'Summer',
-      brand: 'Zara',
-      fabric: '100% Linen',
-      imageUrl: 'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=500&auto=format&fit=crop&q=60',
-    ),
-    ClothingItem(
-      id: '2',
-      name: 'Slim Fit Denim Jeans',
-      category: 'Bottoms',
-      color: 'Indigo Blue',
-      season: 'All Season',
-      brand: 'Levi\'s',
-      fabric: 'Cotton Denim',
-      imageUrl: 'https://images.unsplash.com/photo-1541099649105-f69ad21f3246?w=500&auto=format&fit=crop&q=60',
-    ),
-    ClothingItem(
-      id: '3',
-      name: 'Tailored Trench Coat',
-      category: 'Outerwear',
-      color: 'Beige Camel',
-      season: 'Winter',
-      brand: 'Burberry',
-      fabric: 'Gabardine Cotton',
-      imageUrl: 'https://images.unsplash.com/photo-1591047139829-d91aecb6caea?w=500&auto=format&fit=crop&q=60',
-    ),
-    ClothingItem(
-      id: '4',
-      name: 'Minimalist Little Black Dress',
-      category: 'Dresses',
-      color: 'Jet Black',
-      season: 'All Season',
-      brand: 'COS',
-      fabric: 'Crepe Silk',
-      imageUrl: 'https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=500&auto=format&fit=crop&q=60',
-    ),
-    ClothingItem(
-      id: '5',
-      name: 'Classic Leather Loafers',
-      category: 'Footwear',
-      color: 'Chestnut Brown',
-      season: 'All Season',
-      brand: 'G.H. Bass',
-      fabric: 'Full Grain Leather',
-      imageUrl: 'https://images.unsplash.com/photo-1549298916-b41d501d3772?w=500&auto=format&fit=crop&q=60',
-    ),
-    ClothingItem(
-      id: '6',
-      name: 'Gold Mesh Wristwatch',
-      category: 'Accessories',
-      color: 'Gold',
-      season: 'All Season',
-      brand: 'Daniel Wellington',
-      fabric: 'Stainless Steel',
-      imageUrl: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=500&auto=format&fit=crop&q=60',
-    ),
-  ];
+  List<ClothingItem> _items = [];
+  StreamSubscription<QuerySnapshot>? _itemsSubscription;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseStorage _storage = FirebaseStorage.instance;
+
+  WardrobeState() {
+    _auth.authStateChanges().listen((User? user) {
+      if (user == null) {
+        _clearSubscription();
+      } else {
+        _initSubscription(user.uid);
+      }
+    });
+  }
 
   List<ClothingItem> get items => List.unmodifiable(_items);
 
-  void addItem(ClothingItem item) {
-    _items.add(item);
+  void _initSubscription(String uid) {
+    _itemsSubscription?.cancel();
+    _itemsSubscription = _firestore
+        .collection('users')
+        .doc(uid)
+        .collection('items')
+        .snapshots()
+        .listen((snapshot) {
+      _items = snapshot.docs.map((doc) {
+        return ClothingItem.fromMap(doc.id, doc.data() as Map<String, dynamic>);
+      }).toList();
+      notifyListeners();
+    }, onError: (error) {
+      debugPrint('Error listening to wardrobe items: $error');
+    });
+  }
+
+  void _clearSubscription() {
+    _itemsSubscription?.cancel();
+    _itemsSubscription = null;
+    _items = [];
     notifyListeners();
   }
 
-  void updateItem(ClothingItem updatedItem) {
-    final index = _items.indexWhere((item) => item.id == updatedItem.id);
-    if (index != -1) {
-      _items[index] = updatedItem;
-      notifyListeners();
+  @override
+  void dispose() {
+    _itemsSubscription?.cancel();
+    super.dispose();
+  }
+
+  // Generate a new document reference with automatic ID
+  DocumentReference _getItemDocRef(String uid, [String? id]) {
+    final col = _firestore.collection('users').doc(uid).collection('items');
+    if (id == null) {
+      return col.doc();
+    }
+    return col.doc(id);
+  }
+
+  // Upload image to Firebase Storage
+  Future<String> _uploadImage(String uid, String itemId, File file) async {
+    final ref = _storage.ref().child('users').child(uid).child('wardrobe').child('$itemId.jpg');
+    final uploadTask = await ref.putFile(file);
+    return await uploadTask.ref.getDownloadURL();
+  }
+
+  // Delete image from Firebase Storage
+  Future<void> _deleteImage(String uid, String itemId) async {
+    try {
+      final ref = _storage.ref().child('users').child(uid).child('wardrobe').child('$itemId.jpg');
+      await ref.delete();
+    } catch (e) {
+      debugPrint('Error deleting image from Storage: $e');
     }
   }
 
-  void removeItem(String id) {
-    _items.removeWhere((item) => item.id == id);
-    notifyListeners();
+  Future<void> addItem(ClothingItem item, File imageFile) async {
+    final user = _auth.currentUser;
+    if (user == null) throw Exception('No authenticated user');
+
+    final docRef = _getItemDocRef(user.uid);
+    final itemId = docRef.id;
+
+    final downloadUrl = await _uploadImage(user.uid, itemId, imageFile);
+    final newItem = item.copyWith(id: itemId, imageUrl: downloadUrl);
+
+    await docRef.set(newItem.toMap());
+  }
+
+  Future<void> updateItem(ClothingItem updatedItem, File? newImageFile) async {
+    final user = _auth.currentUser;
+    if (user == null) throw Exception('No authenticated user');
+
+    String imageUrl = updatedItem.imageUrl;
+    if (newImageFile != null) {
+      // Upload new image (this overwrites or we can upload and delete)
+      imageUrl = await _uploadImage(user.uid, updatedItem.id, newImageFile);
+    }
+
+    final finalItem = updatedItem.copyWith(imageUrl: imageUrl);
+    final docRef = _getItemDocRef(user.uid, updatedItem.id);
+    await docRef.update(finalItem.toMap());
+  }
+
+  Future<void> removeItem(String id) async {
+    final user = _auth.currentUser;
+    if (user == null) throw Exception('No authenticated user');
+
+    // Delete image first
+    await _deleteImage(user.uid, id);
+
+    // Delete Firestore doc
+    final docRef = _getItemDocRef(user.uid, id);
+    await docRef.delete();
   }
 }
 
-// InheritedWidget provider for WardrobeState to share throughout the widget tree
-class WardrobeProvider extends InheritedNotifier<WardrobeState> {
-  const WardrobeProvider({
-    super.key,
-    required WardrobeState notifier,
-    required super.child,
-  }) : super(notifier: notifier);
-
-  static WardrobeState of(BuildContext context) {
-    final provider = context.dependOnInheritedWidgetOfExactType<WardrobeProvider>();
-    assert(provider != null, 'No WardrobeProvider found in context');
-    return provider!.notifier!;
+// Helper class matching the previous InheritedNotifier interface to minimize code changes
+class WardrobeProvider {
+  static WardrobeState of(BuildContext context, {bool listen = true}) {
+    return Provider.of<WardrobeState>(context, listen: listen);
   }
 }

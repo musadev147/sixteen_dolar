@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:provider/provider.dart';
+import 'firebase_options.dart';
 import 'theme.dart';
 import 'models/clothing_item.dart';
 import 'screens/splash_screen.dart';
@@ -9,7 +12,11 @@ import 'screens/add_item_screen.dart';
 import 'screens/edit_item_screen.dart';
 import 'screens/details_screen.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
   runApp(const MyStyleApp());
 }
 
@@ -18,9 +25,9 @@ class MyStyleApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Wrap the entire app in WardrobeProvider to distribute state reactively
-    return WardrobeProvider(
-      notifier: WardrobeState(),
+    // Wrap the entire app in ChangeNotifierProvider to distribute state reactively
+    return ChangeNotifierProvider(
+      create: (context) => WardrobeState(),
       child: MaterialApp(
         title: 'MyStyle',
         debugShowCheckedModeBanner: false,
