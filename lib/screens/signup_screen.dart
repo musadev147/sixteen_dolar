@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../theme.dart';
 import 'splash_screen.dart'; // To reuse HangerPainter
 
@@ -16,6 +17,8 @@ class _SignupScreenState extends State<SignupScreen> {
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
+  bool _isLoading = false;
+  String? _errorMessage;
 
   @override
   void dispose() {
@@ -26,17 +29,77 @@ class _SignupScreenState extends State<SignupScreen> {
     super.dispose();
   }
 
-  void _handleSignUp() {
+  void _handleSignUp() async {
+    if (_isLoading) return;
     if (_formKey.currentState!.validate()) {
-      // Show success message and navigate to Home
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Account created successfully!'),
-          backgroundColor: MyStyleTheme.primaryPlum,
-        ),
-      );
-      Navigator.of(context).pushReplacementNamed('/home');
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+      try {
+        await FirebaseAuth.instance.createUserWithEmailAndPassword(
+          email: _emailController.text.trim(),
+          password: _passwordController.text,
+        );
+        // Show success message and navigate to Home
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Account created successfully!'),
+              backgroundColor: MyStyleTheme.primaryPlum,
+            ),
+          );
+          Navigator.of(context).pushNamedAndRemoveUntil('/home', (route) => false);
+        }
+      } on FirebaseAuthException catch (e) {
+        setState(() {
+          _errorMessage = e.message ?? 'An error occurred during sign up.';
+        });
+      } catch (e) {
+        setState(() {
+          _errorMessage = 'An unexpected error occurred. Please try again.';
+        });
+      } finally {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+          });
+        }
+      }
     }
+  }
+
+  Widget _buildErrorBanner() {
+    if (_errorMessage == null) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: MyStyleTheme.spacingUnit * 2),
+      padding: const EdgeInsets.symmetric(
+        horizontal: MyStyleTheme.spacingUnit * 2,
+        vertical: MyStyleTheme.spacingUnit * 1.5,
+      ),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFDE8E8), // soft light red
+        borderRadius: BorderRadius.circular(MyStyleTheme.buttonRadius),
+        border: Border.all(color: const Color(0xFFF8B4B4), width: 1),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, color: Color(0xFFC81E1E), size: 20),
+          const SizedBox(width: MyStyleTheme.spacingUnit * 1.5),
+          Expanded(
+            child: Text(
+              _errorMessage!,
+              style: GoogleFonts.inter(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFF9B1C1C),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -97,7 +160,10 @@ class _SignupScreenState extends State<SignupScreen> {
                   ),
                 ),
                 
-                const SizedBox(height: MyStyleTheme.spacingUnit * 4),
+                const SizedBox(height: MyStyleTheme.spacingUnit * 3),
+
+                // Error Banner
+                _buildErrorBanner(),
 
                 // Name Field
                 Align(
@@ -238,8 +304,17 @@ class _SignupScreenState extends State<SignupScreen> {
 
                 // Create Account Button
                 ElevatedButton(
-                  onPressed: _handleSignUp,
-                  child: const Text('Create Account'),
+                  onPressed: _isLoading ? null : _handleSignUp,
+                  child: _isLoading
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: MyStyleTheme.white,
+                          ),
+                        )
+                      : const Text('Create Account'),
                 ),
                 
                 const SizedBox(height: MyStyleTheme.spacingUnit * 3),
@@ -257,7 +332,9 @@ class _SignupScreenState extends State<SignupScreen> {
                     ),
                     GestureDetector(
                       onTap: () {
-                        Navigator.of(context).pop();
+                        if (!_isLoading) {
+                          Navigator.of(context).pop();
+                        }
                       },
                       child: Text(
                         'Sign In',

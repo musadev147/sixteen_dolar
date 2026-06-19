@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 import '../theme.dart';
 import '../models/clothing_item.dart';
 
@@ -23,17 +25,11 @@ class _EditItemScreenState extends State<EditItemScreen> {
   late String _imageUrl;
   
   bool _initialized = false;
+  bool _isSaving = false;
   late ClothingItem _item;
+  File? _newImageFile;
 
-  // Preset of beautiful catalog image URLs for ease of demo/selection
-  final List<String> _demoImages = [
-    'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?w=500&auto=format&fit=crop&q=60',
-    'https://images.unsplash.com/photo-1541099649105-f69ad21f3246?w=500&auto=format&fit=crop&q=60',
-    'https://images.unsplash.com/photo-1591047139829-d91aecb6caea?w=500&auto=format&fit=crop&q=60',
-    'https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=500&auto=format&fit=crop&q=60',
-    'https://images.unsplash.com/photo-1549298916-b41d501d3772?w=500&auto=format&fit=crop&q=60',
-    'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=500&auto=format&fit=crop&q=60',
-  ];
+  final ImagePicker _picker = ImagePicker();
 
   @override
   void didChangeDependencies() {
@@ -60,35 +56,84 @@ class _EditItemScreenState extends State<EditItemScreen> {
     super.dispose();
   }
 
-  void _saveItem() {
-    if (_formKey.currentState!.validate()) {
-      final state = WardrobeProvider.of(context);
-      
-      final updated = _item.copyWith(
-        name: _nameController.text,
-        category: _category,
-        color: _colorController.text,
-        season: _season,
-        brand: _brandController.text,
-        fabric: _fabricController.text,
-        imageUrl: _imageUrl,
+  Future<void> _pickImage() async {
+    try {
+      final XFile? image = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
       );
-
-      state.updateItem(updated);
+      if (image != null) {
+        setState(() {
+          _newImageFile = File(image.path);
+        });
+      }
+    } catch (e) {
+      debugPrint('Error picking image: $e');
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Changes saved successfully!'),
-          backgroundColor: MyStyleTheme.primaryPlum,
+        SnackBar(
+          content: Text('Failed to pick image: $e'),
+          backgroundColor: const Color(0xFFC81E1E),
         ),
       );
-      Navigator.of(context).pop();
+    }
+  }
+
+  void _saveItem() async {
+    if (_isSaving) return;
+    if (_formKey.currentState!.validate()) {
+      setState(() {
+        _isSaving = true;
+      });
+
+      try {
+        final state = WardrobeProvider.of(context, listen: false);
+        
+        final updated = _item.copyWith(
+          name: _nameController.text.trim(),
+          category: _category,
+          color: _colorController.text.trim(),
+          season: _season,
+          brand: _brandController.text.trim(),
+          fabric: _fabricController.text.trim(),
+          imageUrl: _imageUrl,
+        );
+
+        await state.updateItem(updated, _newImageFile);
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Changes saved successfully!'),
+              backgroundColor: MyStyleTheme.primaryPlum,
+            ),
+          );
+          Navigator.of(context).pop();
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to save changes: $e'),
+              backgroundColor: const Color(0xFFC81E1E),
+            ),
+          );
+        }
+      } finally {
+        if (mounted) {
+          setState(() {
+            _isSaving = false;
+          });
+        }
+      }
     }
   }
 
   void _confirmDelete() {
     showDialog(
       context: context,
-      builder: (BuildContext context) {
+      builder: (BuildContext dialogContext) {
         return AlertDialog(
           backgroundColor: MyStyleTheme.white,
           shape: RoundedRectangleBorder(
@@ -112,7 +157,7 @@ class _EditItemScreenState extends State<EditItemScreen> {
                 style: GoogleFonts.inter(color: MyStyleTheme.mutedSlate),
               ),
               onPressed: () {
-                Navigator.of(context).pop();
+                Navigator.of(dialogContext).pop();
               },
             ),
             TextButton(
@@ -123,22 +168,42 @@ class _EditItemScreenState extends State<EditItemScreen> {
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              onPressed: () {
-                final state = WardrobeProvider.of(context);
-                state.removeItem(_item.id);
-                // Pop dialog
-                Navigator.of(context).pop();
-                // Pop Edit Screen
-                Navigator.of(context).pop();
-                // Pop Details Screen (since item was deleted)
-                Navigator.of(context).pop();
+              onPressed: () async {
+                Navigator.of(dialogContext).pop();
                 
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Item deleted successfully.'),
-                    backgroundColor: MyStyleTheme.primaryPlum,
-                  ),
-                );
+                setState(() {
+                  _isSaving = true;
+                });
+                
+                try {
+                  final state = WardrobeProvider.of(context, listen: false);
+                  await state.removeItem(_item.id);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Item deleted successfully.'),
+                        backgroundColor: MyStyleTheme.primaryPlum,
+                      ),
+                    );
+                    Navigator.of(context).pop(); // pop edit screen
+                    Navigator.of(context).pop(); // pop details screen
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Failed to delete item: $e'),
+                        backgroundColor: const Color(0xFFC81E1E),
+                      ),
+                    );
+                  }
+                } finally {
+                  if (mounted) {
+                    setState(() {
+                      _isSaving = false;
+                    });
+                  }
+                }
               },
             ),
           ],
@@ -180,9 +245,7 @@ class _EditItemScreenState extends State<EditItemScreen> {
               children: [
                 // Image Box
                 GestureDetector(
-                  onTap: () {
-                    _selectDemoImage(context);
-                  },
+                  onTap: _isSaving ? null : _pickImage,
                   child: Container(
                     height: 200,
                     width: double.infinity,
@@ -195,15 +258,17 @@ class _EditItemScreenState extends State<EditItemScreen> {
                       ),
                     ),
                     clipBehavior: Clip.antiAlias,
-                    child: _imageUrl.isNotEmpty
-                        ? Image.network(_imageUrl, fit: BoxFit.cover)
-                        : const Center(
-                            child: Icon(
-                              Icons.camera_alt_outlined,
-                              size: 48,
-                              color: MyStyleTheme.mutedSlate,
-                            ),
-                          ),
+                    child: _newImageFile != null
+                        ? Image.file(_newImageFile!, fit: BoxFit.cover)
+                        : _imageUrl.isNotEmpty
+                            ? Image.network(_imageUrl, fit: BoxFit.cover)
+                            : const Center(
+                                child: Icon(
+                                  Icons.camera_alt_outlined,
+                                  size: 48,
+                                  color: MyStyleTheme.mutedSlate,
+                                ),
+                              ),
                   ),
                 ),
 
@@ -213,6 +278,7 @@ class _EditItemScreenState extends State<EditItemScreen> {
                 _buildLabel('Item Name *'),
                 TextFormField(
                   controller: _nameController,
+                  enabled: !_isSaving,
                   style: GoogleFonts.inter(color: MyStyleTheme.textInk),
                   decoration: const InputDecoration(
                     hintText: 'e.g., Silk Summer Blouse',
@@ -237,9 +303,11 @@ class _EditItemScreenState extends State<EditItemScreen> {
                   items: ['Tops', 'Bottoms', 'Outerwear', 'Dresses', 'Footwear', 'Accessories']
                       .map((cat) => DropdownMenuItem(value: cat, child: Text(cat)))
                       .toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _category = val);
-                  },
+                  onChanged: _isSaving
+                      ? null
+                      : (val) {
+                          if (val != null) setState(() => _category = val);
+                        },
                 ),
 
                 const SizedBox(height: MyStyleTheme.spacingUnit * 2),
@@ -248,6 +316,7 @@ class _EditItemScreenState extends State<EditItemScreen> {
                 _buildLabel('Color *'),
                 TextFormField(
                   controller: _colorController,
+                  enabled: !_isSaving,
                   style: GoogleFonts.inter(color: MyStyleTheme.textInk),
                   decoration: const InputDecoration(
                     hintText: 'e.g., Emerald Green',
@@ -272,9 +341,11 @@ class _EditItemScreenState extends State<EditItemScreen> {
                   items: ['Summer', 'Winter', 'All Season']
                       .map((sea) => DropdownMenuItem(value: sea, child: Text(sea)))
                       .toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _season = val);
-                  },
+                  onChanged: _isSaving
+                      ? null
+                      : (val) {
+                          if (val != null) setState(() => _season = val);
+                        },
                 ),
 
                 const SizedBox(height: MyStyleTheme.spacingUnit * 2),
@@ -283,9 +354,10 @@ class _EditItemScreenState extends State<EditItemScreen> {
                 _buildLabel('Brand'),
                 TextFormField(
                   controller: _brandController,
+                  enabled: !_isSaving,
                   style: GoogleFonts.inter(color: MyStyleTheme.textInk),
                   decoration: const InputDecoration(
-                    hintText: 'e.g., Levi\'s, COS, Zara',
+                    hintText: 'e.g., Levi\'s, Zara',
                   ),
                 ),
 
@@ -295,6 +367,7 @@ class _EditItemScreenState extends State<EditItemScreen> {
                 _buildLabel('Fabric'),
                 TextFormField(
                   controller: _fabricController,
+                  enabled: !_isSaving,
                   style: GoogleFonts.inter(color: MyStyleTheme.textInk),
                   decoration: const InputDecoration(
                     hintText: 'e.g., 100% Organic Cotton',
@@ -308,14 +381,23 @@ class _EditItemScreenState extends State<EditItemScreen> {
                   children: [
                     Expanded(
                       child: ElevatedButton(
-                        onPressed: _saveItem,
-                        child: const Text('Save Changes'),
+                        onPressed: _isSaving ? null : _saveItem,
+                        child: _isSaving
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: MyStyleTheme.white,
+                                ),
+                              )
+                            : const Text('Save Changes'),
                       ),
                     ),
                     const SizedBox(width: MyStyleTheme.spacingUnit * 2),
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: _confirmDelete,
+                        onPressed: _isSaving ? null : _confirmDelete,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: Colors.redAccent,
                           side: const BorderSide(color: Colors.redAccent),
@@ -349,70 +431,6 @@ class _EditItemScreenState extends State<EditItemScreen> {
           color: MyStyleTheme.textInk,
         ),
       ),
-    );
-  }
-
-  void _selectDemoImage(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: MyStyleTheme.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(MyStyleTheme.cardRadius)),
-      ),
-      builder: (context) {
-        return Container(
-          padding: const EdgeInsets.all(MyStyleTheme.screenPadding),
-          height: 300,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Select a Style Photo',
-                style: GoogleFonts.poppins(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: MyStyleTheme.textInk,
-                ),
-              ),
-              const SizedBox(height: MyStyleTheme.spacingUnit * 2),
-              Expanded(
-                child: GridView.builder(
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    crossAxisSpacing: MyStyleTheme.spacingUnit,
-                    mainAxisSpacing: MyStyleTheme.spacingUnit,
-                  ),
-                  itemCount: _demoImages.length,
-                  itemBuilder: (context, index) {
-                    final url = _demoImages[index];
-                    return GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          _imageUrl = url;
-                        });
-                        Navigator.of(context).pop();
-                      },
-                      child: Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: _imageUrl == url 
-                                ? MyStyleTheme.primaryPlum 
-                                : Colors.transparent,
-                            width: 2,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Image.network(url, fit: BoxFit.cover),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 }
